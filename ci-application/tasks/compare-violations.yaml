@@ -36,6 +36,8 @@ spec:
 
         report="vulnerability-comparison.$(params.report-format)"
 
+        ls -al /resources
+
         python3 /resources/tomcat-hi-browser/ci-application/scripts/compare_vulnerability_logs.py \
           "$(params.base-violations-file)" \
           "$(params.image-violations-file)" \
