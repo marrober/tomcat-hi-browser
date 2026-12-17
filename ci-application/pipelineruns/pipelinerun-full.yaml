@@ -20,7 +20,7 @@ spec:
   - name: GIT_REVISION
     value: "hi-browser"
   - name: GIT_REPO_NAME
-    value: hi-browser
+    value: tomcat-hi-browser
     ## Verify git commit parameters
   - name: certificate-identity
     value: ".*"
