@@ -24,6 +24,4 @@ resources:
 - triggers/triggerBinding.yaml
 - triggers/triggerTemplate.yaml
 - image-streams/
-- pipelineruns/pipelinerun-full.yaml         
-- pipelineruns/pipelinerun-quick-to-quay.yaml 
-- pipelineruns/pipelinerun-sbom.yaml
+
