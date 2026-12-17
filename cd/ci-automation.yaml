@@ -1,14 +1,14 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: hi-browser-ci
+  name: tomcat-hi-browser-ci
   namespace: openshift-gitops
   annotations:
     argocd.argoproj.io/sync-wave: "3"
 spec:
-  project: hi-browser-ci
+  project: tomcat-hi-browser
   destination:
-    namespace: hi-browser-ci
+    namespace: tomcat-hi-browser
     server: https://kubernetes.default.svc
   ignoreDifferences:
   - group: image.openshift.io
