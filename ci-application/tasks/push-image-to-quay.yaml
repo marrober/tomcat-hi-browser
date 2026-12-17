@@ -43,7 +43,7 @@ spec:
 
         buildah pull --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers --blob-cache /files/buildah-blob-cache $(params.image-stream-location):$(params.imageTag)
 
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/buildah:latest
       securityContext:
         capabilities:
           add: ["SETFCAP"]
@@ -61,7 +61,7 @@ spec:
 
         buildah tag --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers $(params.image-stream-location):$(params.imageTag) $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)
 
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/buildah:latest
       securityContext:
         capabilities:
           add: ["SETFCAP"]
@@ -101,7 +101,7 @@ spec:
 
         echo -n "$(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)" > $(results.quay-image-repo-location.path)
 
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/buildah:latest
       securityContext:
         capabilities:
           add: ["SETFCAP"]
@@ -117,7 +117,7 @@ spec:
           mountPath: /etc/secret-volume
           readOnly: true
     - name: sign-and-attest-sbom
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/terminal:2.5
       env: 
         - name: DOCKER_CONFIG
           value: "/etc/secret-volume"

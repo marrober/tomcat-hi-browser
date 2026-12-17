@@ -39,7 +39,7 @@ spec:
             secretKeyRef:
               key: "token"
               name: "github-access-token"
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/terminal:2.5
       securityContext:
         capabilities:
           add: ["SETFCAP"]

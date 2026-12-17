@@ -28,7 +28,7 @@ spec:
       mountPath: /resources
   steps:
     - name: compare-cves
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/python:v3.1.2-17944
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/python:v3.1.2-17944
       script: |
         #!/usr/bin/env bash
 

@@ -39,7 +39,7 @@ spec:
   - name: tomcat_image_repo
     # value: registry.redhat.io/rhel9
     # value: registry.access.redhat.com/hi
-    value: image-registry.openshift-image-registry.svc:5000/hi-browser-ci
+    value: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser
   - name: tomcat_image_name
     # value: nodejs-22
     value: nodejs

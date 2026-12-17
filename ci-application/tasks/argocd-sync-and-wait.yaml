@@ -24,7 +24,7 @@ spec:
           name: argocd-env-secret
     resources: {}
   steps:
-    - image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/argocd:$(params.argocd-version)
+    - image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/argocd:$(params.argocd-version)
       name: login
       resources: {}
       script: >

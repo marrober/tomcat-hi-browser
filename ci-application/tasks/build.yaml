@@ -47,7 +47,7 @@ spec:
         buildah bud --tls-verify=$(params.TLSVERIFY) --storage-driver=$(params.STORAGE_DRIVER) \
           --root /files/buildah-containers --layers --blob-cache /files/buildah-blob-cache \
           -f Dockerfile -t my-container-image .
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/buildah:latest
       securityContext:
         capabilities:
           add:
@@ -60,7 +60,7 @@ spec:
         - --storage-driver=$(params.STORAGE_DRIVER)
         - --root
         - /files/buildah-containers
-      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      image: image-registry.openshift-image-registry.svc:5000/tomcat-hi-browser/buildah:latest
       resources:
         limits:
           memory: 500Mi
