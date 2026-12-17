@@ -83,7 +83,7 @@ spec:
   - name: quay-account
     value: "marrober"
   - name: quay-repository
-    value: "hi-browser"    
+    value: "tomcat-hi-browser"    
   pipelineRef:
     name: hi-browser-full
   taskRunTemplate:
