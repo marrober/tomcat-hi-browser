@@ -2,7 +2,7 @@ kind: ImageStream
 apiVersion: image.openshift.io/v1
 metadata:
   name: buildah
-  namespace: hi-browser-ci
+  namespace: tomcat-hi-browser
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 spec:

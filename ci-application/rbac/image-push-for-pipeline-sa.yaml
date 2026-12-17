@@ -2,7 +2,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: pipeline-sa-scc-role
-  namespace: hi-browser-ci
+  namespace: tomcat-hi-browser
   annotations:
     argocd.argoproj.io/sync-wave: "2"
 roleRef:
@@ -12,4 +12,4 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: pipeline
-  namespace: hi-browser-ci
+  namespace: tomcat-hi-browser
