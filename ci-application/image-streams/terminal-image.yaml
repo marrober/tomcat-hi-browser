@@ -1,0 +1,19 @@
+kind: ImageStream
+apiVersion: image.openshift.io/v1
+metadata:
+  name: terminal
+  namespace: hi-browser-ci
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  lookupPolicy:
+    local: true
+  tags:
+    - name: '2.5'
+      from:
+        kind: DockerImage
+        name: 'quay.io/marrober/devex-terminal-4:full-terminal-2.5'
+      importPolicy:
+        importMode: Legacy
+      referencePolicy:
+        type: Local

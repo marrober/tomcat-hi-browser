@@ -1,0 +1,109 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: acs-image-build-check
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+    - name: acs_secret
+      description: Secret containing the central address and the token in different keys within the secret
+      type: string
+    - name: public-url
+      type: string
+    - name: image-short-name
+      type: string
+    - name: image-tag
+      type: string
+    - name: image-build-namespace
+      type: string
+    - name: roxctl-output-format
+      description: Roxctl output format - either table, json or csv
+      type: string
+    - name: base_check
+      description: When true, run a JSON image check and extract violation details for the base image policy
+      type: string
+      default: "false"
+  results:
+    - name: scan-result
+  workspaces:
+    - name: violations
+      description: Workspace for storing ACS violation files
+      mountPath: /workspace
+  steps:
+
+##------------------------------------------------------------------
+# Rox image check - check built image
+##------------------------------------------------------------------
+    - name: rox-image-build-check
+      env:
+        - name: ROX_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: acs_api_token
+              name: $(params.acs_secret)
+        - name: ROX_CENTRAL_ENDPOINT
+          valueFrom:
+            secretKeyRef:
+              key: acs_central_endpoint
+              name: $(params.acs_secret)
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+      resources: {}
+      script: |
+        #!/usr/bin/env bash
+
+        set +x
+
+        curl -s -k -L -H "Authorization: Bearer $ROX_API_TOKEN" \
+          "https://$ROX_CENTRAL_ENDPOINT/api/cli/download/roxctl-linux-amd64" \
+          --output ./roxctl > /dev/null
+        echo "Getting roxctl"
+
+        chmod +x ./roxctl > /dev/null
+
+        failTask="false"
+
+        echo "image to be scanned : $(params.public-url)"
+
+        ./roxctl version
+
+        ./roxctl image scan --image "$(params.public-url)" --force --include-snoozed --insecure-skip-tls-verify -e "$ROX_CENTRAL_ENDPOINT" --output=json --force > imageScanOutput 2>&1
+
+        if ./roxctl image check --image "$(params.public-url)" --insecure-skip-tls-verify -e "$ROX_CENTRAL_ENDPOINT" -o "$(params.roxctl-output-format)" --retries 0 > imageCheckResult 2>&1; then
+          failTask=false
+        else
+          failTask=true
+        fi
+
+        cat imageCheckResult
+
+        if grep -Eq 'checking image failed: retrieving alerts: could not check build-time alerts' imageScanOutput imageCheckResult; then
+          failTask=true
+          echo "Unable to perform a vulnerability scan. Check the authentication of the connection to the ACS server"
+        fi
+
+        echo "------------------------------------------------------------------------"
+
+        cp imageScanOutput /workspace/violations.json
+
+        if [[ "$(params.base_check)" == "true" ]]; then
+          cp /workspace/violations.json /workspace/base-violations.json
+
+          echo "Base image violations"
+          cat /workspace/base-violations.json
+        else
+          cp /workspace/violations.json /workspace/image-violations.json
+
+          echo "Built image violations"
+          cat /workspace/image-violations.json
+        fi
+
+        if [[ "$failTask" == "true" ]]; then
+          echo "Setting overall result to fail"
+          echo -n "fail" | tee "$(results.scan-result.path)" > /dev/null
+          exit 1
+        else
+          echo "Setting overall result to pass"
+          echo -n "pass" | tee "$(results.scan-result.path)" > /dev/null
+        fi
+      workingDir: /workspace

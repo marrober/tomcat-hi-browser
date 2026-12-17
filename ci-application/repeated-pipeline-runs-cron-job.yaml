@@ -1,0 +1,157 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: trigger-tekton-pipeline
+spec:
+  schedule: "0 */4 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: pipeline
+          restartPolicy: OnFailure
+          containers:
+            - name: trigger-pipeline
+              image: registry.redhat.io/openshift4/ose-cli:latest
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  oc create -f - <<'EOF'
+                  apiVersion: tekton.dev/v1
+                  kind: PipelineRun
+                  metadata:
+                    annotations:
+                      chains.tekton.dev/signed: "true"
+                      argocd.argoproj.io/sync-wave: "4"
+                    labels:
+                      app.kubernetes.io/instance: hi-browser-git
+                      app.kubernetes.io/name: hi-browser-git
+                      pipeline.openshift.io/runtime: java
+                      pipeline.openshift.io/runtime-version: 17-ubi9
+                      pipeline.openshift.io/type: kubernetes
+                      tekton.dev/pipeline: hi-browser
+                    generateName: hi-browser-full-pr-
+                  spec:
+                    params:
+                      ## Repository parameters
+                    - name: GIT_REPO
+                      value: https://github.com/marrober/tomcat-hi-browser.git
+                    - name: GIT_REVISION
+                      value: "hi-browser"
+                    - name: GIT_REPO_NAME
+                      value: hi-browser
+                      ## Verify git commit parameters
+                    - name: certificate-identity
+                      value: ".*"
+                      # value: $(tt.params.git-committer)
+                    - name: oidc-issuer
+                      value: https://keycloak-keycloak-system.apps.ocp4.mr-openshift.co.uk/auth/realms/openshift
+                    - name: rekor-url
+                      value: http://rekor-server.trusted-artifact-signer.svc
+                    - name: tuf-mirror
+                      value: http://tuf.trusted-artifact-signer.svc
+                    - name: tuf-root-hash
+                      value: "f9a974355acffb8c3036e52380becaf797f97edc13bf6041400904955625c24a"
+                      ## Image build parameters
+                    - name: IMAGE_NAME
+                      value: default-route-openshift-image-registry.apps.ocp4.mr-openshift.co.uk/$(context.taskRun.namespace)/hi-browser
+                    - name: IMAGE_SHORT_NAME
+                      value: hi-browser
+                    - name: PATH_CONTEXT
+                      value: $(params.GIT_REPO_NAME)
+                    - name: STORAGE_DRIVER
+                      value: vfs   
+                    - name: TLSVERIFY
+                      value: false
+                    - name: tomcat_image_repo
+                      value: registry.access.redhat.com/hi
+                    - name: tomcat_image_name
+                      value: tomcat
+                    - name: tomcat_image_tag
+                      value: 11.0.27
+                    - name: image-build-namespace
+                      value: $(context.taskRun.namespace)
+                      ## Image validation parameters
+                    - name: acs_secret
+                      value: acs-secret
+                    - name: roxctl-output-format
+                      value: "table"
+                      ## Update Argocd application and commit to GitHub
+                    - name: repo_type
+                      value: github.com
+                    - name: cd-git-url
+                      value: marrober/hi-browser-gitops
+                    - name: cd-git-repo-name
+                      value: hi-browser-gitops
+                    - name: cd-git-repo-path-to-content-development
+                      value: env/01-dev
+                    - name: cd-git-commit-comment-dev
+                      value: "Update from ci process - dev"
+                    - name: cd-git-user-name
+                      value: "Mark Roberts"
+                    - name: cd-git-user-email
+                      value: "mroberts@redhat.com"
+                    - name: argocd-project-name-development
+                      value: "hi-browser-dev-01"
+                    - name: argocd-revision
+                      value: "main"
+                    - name: argocd-version
+                      value: "v3.5.3"
+                    - name: quay-instance-url
+                      value: "quay.io"
+                    - name: quay-account
+                      value: "marrober"
+                    - name: quay-repository
+                      value: "hi-browser"    
+                    pipelineRef:
+                      name: hi-browser-full
+                    taskRunTemplate:
+                      serviceAccountName: pipeline
+                    timeouts:
+                      pipeline: 1h0m0s
+                    workspaces:
+                    - name: resources
+                      volumeClaimTemplate:
+                        metadata:
+                          creationTimestamp: null
+                          labels:
+                            tekton.dev/pipeline: hi-browser
+                        spec:
+                          accessModes:
+                          - ReadWriteOnce
+                          resources:
+                            requests:
+                              storage: 1Gi
+                          storageClassName: lvms-vg1
+                    - name: files
+                      volumeClaimTemplate:
+                        metadata:
+                          creationTimestamp: null
+                          labels:
+                            tekton.dev/pipeline: hi-browser
+                        spec:
+                          accessModes:
+                          - ReadWriteOnce
+                          resources:
+                            requests:
+                              storage: 20Gi
+                          storageClassName: lvms-vg1
+                    - name: violations
+                      volumeClaimTemplate:
+                        metadata:
+                          creationTimestamp: null
+                          labels:
+                            tekton.dev/pipeline: hi-browser
+                        spec:
+                          accessModes:
+                          - ReadWriteOnce
+                          resources:
+                            requests:
+                              storage: 100Mi
+                          storageClassName: lvms-vg1
+     
+                  EOF

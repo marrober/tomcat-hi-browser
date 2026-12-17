@@ -1,0 +1,32 @@
+apiVersion: triggers.tekton.dev/v1alpha1
+kind: EventListener
+metadata:
+  name: hi-browser-ci-pipeline-listener-interceptor
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  serviceAccountName: pipeline
+  triggers:
+  - name: github-listener
+    interceptors:
+      - ref:
+          name: "github"
+          kind: ClusterInterceptor
+          apiVersion: triggers.tekton.dev
+        params:
+        - name: "addChangedFiles"
+          value:
+            enabled: true
+      - ref:
+          name: cel
+        params:
+        - name: "filter"
+          value: 'header.match("X-GitHub-Event", "push") && extensions.changed_files.matches("src")'    
+        - name: "overlays"
+          value:
+          - key: branch
+            expression: "body.ref.split('/')[2]"
+    bindings:
+      - ref: hi-browser-ci-binding
+    template:
+      ref: hi-browser-ci-template

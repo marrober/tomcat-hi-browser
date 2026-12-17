@@ -1,0 +1,47 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: argocd-sync-and-wait
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+    - description: name of the application to sync
+      name: application-name
+      type: string
+    - default: HEAD
+      description: the revision to sync to
+      name: revision
+      type: string
+    - default: v2.2.2
+      name: argocd-version
+      type: string
+  stepTemplate:
+    envFrom:
+      - configMapRef:
+          name: argocd-env-configmap
+      - secretRef:
+          name: argocd-env-secret
+    resources: {}
+  steps:
+    - image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/argocd:$(params.argocd-version)
+      name: login
+      resources: {}
+      script: >
+        echo $ARGOCD_SERVER
+
+        echo $ARGOCD_AUTH_TOKEN
+
+        echo "Application name : $(params.application-name)"
+
+        echo "Revision : $(params.revision)"
+
+        echo "Syncing $(params.application-name) against $ARGOCD_SERVER"
+
+        # Test if the token can view the app (returns 'yes' or 'no')
+        argocd account can-i get applications hi-browser-delivery/hi-browser-dev-01 --grpc-web --insecure
+
+        # Test if the token can sync the app (returns 'yes' or 'no')
+        argocd account can-i sync applications hi-browser-delivery/hi-browser-dev-01 --grpc-web --insecure
+
+        argocd app sync "$(params.application-name)" --revision "$(params.revision)"  --insecure --grpc-web

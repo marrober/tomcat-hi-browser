@@ -1,0 +1,69 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: verify-commit
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+  - description: TUF mirror
+    name: tuf-mirror
+    type: string
+  - description: Email address of committer
+    name: certificate-identity
+    type: string
+  - description: OIDC issuer
+    name: oidc-issuer
+    type: string
+  - description: Rekor URL
+    name: rekor-url
+    type: string
+  - name: tuf-root-hash
+    type: string
+  - name: git-repo-name
+    type: string
+  description: This task verifies the latest commit signature
+  stepTemplate:
+    env:
+      - name: GITSIGN_REKOR_URL
+        value: $(params.rekor-url)
+  steps:
+  - image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+    name: git-verify
+    script: |
+      cd /workspace/repository/$(params.git-repo-name)
+      printenv
+      echo "Environment settings"
+      echo "----------------------------------"
+      echo $GITSIGN_REKOR_URL
+      echo "Certificate identity : $(params.certificate-identity)" 
+      echo "Certificate OIDC issuer : $(params.oidc-issuer)"
+      echo "----------------------------------"
+      git config --global --add safe.directory /workspace/repository/$(params.git-repo-name)
+      echo "----------------------------------" 
+      echo "git config information"
+      echo "----------------------------------"
+      git --no-pager config --list
+      echo "----------------------------------"
+      echo "cosign version"
+      echo "----------------------------------" 
+      cosign-2 version
+      echo "----------------------------------" 
+      echo "Cosign initialize"
+      echo "----------------------------------"   
+      echo "cosign-2 initialize --mirror=$(params.tuf-mirror) --root=$(params.tuf-mirror)/root.json --root-checksum=$(params.tuf-root-hash)"
+      cosign-2 initialize --mirror=$(params.tuf-mirror) --root=$(params.tuf-mirror)/root.json 
+      # Root checksum option is not needed for cosign-2 --root-checksum=$(params.tuf-root-hash)
+      echo "----------------------------------"  
+      echo "git show - display the commit ID"
+      echo "----------------------------------"
+      git show -s
+      echo "----------------------------------"
+      echo "gitsign verify"
+      echo "----------------------------------"
+      gitsign verify --certificate-identity-regexp=$(params.certificate-identity) --certificate-oidc-issuer=$(params.oidc-issuer) HEAD \
+      || (echo "Unable to verify commit signature!  Please ensure that the RHEL9 VM was used for source code commits or you have configured GitSign on your development machine correctly." && exit 1)
+      echo "----------------------------------"
+    workingDir: /workspace/repository
+  workspaces:
+  - name: repository

@@ -1,0 +1,95 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  annotations:
+    chains.tekton.dev/signed: "true"
+    argocd.argoproj.io/sync-wave: "4"
+  labels:
+    app.kubernetes.io/instance: hi-browser-git
+    app.kubernetes.io/name: hi-browser-git
+    pipeline.openshift.io/runtime: java
+    pipeline.openshift.io/runtime-version: 17-ubi9
+    pipeline.openshift.io/type: kubernetes
+    tekton.dev/pipeline: hi-browser
+  generateName: hi-browser-pr-q-to-q-
+spec:
+  params:
+    ## Repository parameters
+  - name: GIT_REPO
+    value: https://github.com/marrober/tomcat-hi-browser.git
+  - name: GIT_REVISION
+    value: "hi-browser"
+  - name: GIT_REPO_NAME
+    value: hi-browser
+  - name: IMAGE_NAME
+    value: default-route-openshift-image-registry.apps.ocp4.mr-openshift.co.uk/$(context.taskRun.namespace)/hi-browser
+  - name: IMAGE_SHORT_NAME
+    value: hi-browser
+  - name: PATH_CONTEXT
+    value: $(params.GIT_REPO_NAME)
+  - name: STORAGE_DRIVER
+    value: vfs   
+  - name: TLSVERIFY
+    value: false
+  - name: tomcat_image_repo
+    value: registry.access.redhat.com/hi
+  - name: tomcat_image_name
+    value: tomcat
+  - name: tomcat_image_tag
+    value: 11.0.27
+    ## Image validation parameters
+  - name: rekor-url
+    value: http://rekor-server.trusted-artifact-signer.svc
+  - name: quay-instance-url
+    value: "quay.io"
+  - name: quay-account
+    value: "marrober"
+  - name: quay-repository
+    value: "hi-browser" 
+  pipelineRef:
+    name: hi-browser-quick-to-quay
+  taskRunTemplate:
+    serviceAccountName: pipeline
+  timeouts:
+    pipeline: 1h0m0s
+  workspaces:
+  - name: resources
+    volumeClaimTemplate:
+      metadata:
+        creationTimestamp: null
+        labels:
+          tekton.dev/pipeline: hi-browser
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+        storageClassName: lvms-vg1
+  - name: files
+    volumeClaimTemplate:
+      metadata:
+        creationTimestamp: null
+        labels:
+          tekton.dev/pipeline: hi-browser
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 20Gi
+        storageClassName: lvms-vg1
+  - name: violations
+    volumeClaimTemplate:
+      metadata:
+        creationTimestamp: null
+        labels:
+          tekton.dev/pipeline: hi-browser
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 100Mi
+        storageClassName: lvms-vg1
+     

@@ -1,0 +1,202 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  annotations:
+    tekton.dev/tags: "sbom, trustification"
+    argocd.argoproj.io/sync-wave: "3"
+  name: upload-sbom-to-tpa
+spec:
+  description: |-
+    Upload CycloneDX SBOMs produced by the build task's sbom-syft-generate step
+    (sbom-image.json / sbom-source.json) to Trustification via the BOMbastic API.
+
+    Requires a secret (default: trustification-secret) with:
+    - bombastic_api_url
+    - oidc_issuer_url
+    - oidc_client_id
+    - oidc_client_secret
+
+    Optional secret key:
+    - supported_cyclonedx_version — if set and the SBOM is newer, convert with syft first
+  params:
+  - name: COMPONENT_ID
+    description: Name shown for the SBOM component in the TPA UI
+    type: string
+  - name: SBOM_FILE
+    default: "sbom-image.json"
+    description: >-
+      Space-separated list of SBOM filenames (relative to the sboms workspace)
+      produced by sbom-syft-generate. Typical values: sbom-image.json,
+      sbom-source.json, or both.
+    type: string
+  - name: HTTP_RETRIES
+    default: "3"
+    description: Maximum number of retries for transient HTTP(S) errors
+    type: string
+  - name: TRUSTIFICATION_SECRET_NAME
+    default: trustification-secret
+    description: Name of the Secret containing auth and configuration
+    type: string
+  - name: FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED
+    default: "true"
+    description: >-
+      If true, fail when the secret is missing required keys.
+      If false, skip upload and exit successfully.
+    type: string
+  workspaces:
+  - name: sboms
+    description: Workspace containing SBOM files from the build task (resources workspace)
+  volumes:
+  - name: trustification-secret
+    secret:
+      secretName: $(params.TRUSTIFICATION_SECRET_NAME)
+      optional: true
+  stepTemplate:
+    env:
+    - name: SBOMS_DIR
+      value: $(workspaces.sboms.path)
+    - name: SBOM_FILE
+      value: $(params.SBOM_FILE)
+    - name: COMPONENT_ID
+      value: $(params.COMPONENT_ID)
+    - name: HTTP_RETRIES
+      value: $(params.HTTP_RETRIES)
+    - name: TRUSTIFICATION_SECRET_NAME
+      value: $(params.TRUSTIFICATION_SECRET_NAME)
+    - name: TRUSTIFICATION_SECRET_PATH
+      value: /run/secrets/trustification
+    - name: FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED
+      value: $(params.FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED)
+    - name: WORKDIR
+      value: /tekton/home
+    volumeMounts:
+    - name: trustification-secret
+      mountPath: /run/secrets/trustification
+  steps:
+  - name: prepare-sboms
+    image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+    script: |
+      #!/usr/bin/env bash
+      set -o errexit -o nounset -o pipefail
+
+      if [[ -f "$TRUSTIFICATION_SECRET_PATH/supported_cyclonedx_version" ]]; then
+        supported_version="$(cat "$TRUSTIFICATION_SECRET_PATH/supported_cyclonedx_version")"
+      else
+        supported_version=""
+      fi
+
+      prepared=0
+      for filename in $SBOM_FILE; do
+        filepath="$SBOMS_DIR/$filename"
+
+        echo $filepath
+
+        if [[ ! -f "$filepath" ]]; then
+          echo "SBOM not found, skipping: $filename"
+          continue
+        fi
+
+        sbom_id="sha256:$(sha256sum "$filepath" | cut -d ' ' -f 1)"
+        sbom_path="$WORKDIR/$sbom_id.json"
+        ln -s "$(realpath "$filepath")" "$sbom_path"
+
+
+        prepared=$((prepared + 1))
+      done
+
+      echo "Prepared $prepared SBOM(s) for upload"
+
+  - name: upload-sboms
+    image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+    script: |
+      #!/usr/bin/env bash
+      set -o errexit -o nounset -o pipefail
+      shopt -s nullglob
+
+      sboms_to_upload=("$WORKDIR"/*.json)
+
+      if [[ "${#sboms_to_upload[@]}" -eq 0 ]]; then
+        echo "No SBOMs to upload"
+        exit 0
+      fi
+
+      read_required_secret_key() {
+        local key="$1"
+        if [[ -f "$TRUSTIFICATION_SECRET_PATH/$key" ]]; then
+          cat "$TRUSTIFICATION_SECRET_PATH/$key"
+        else
+          echo "Missing configuration: $key" >&2
+          echo "Does the '$TRUSTIFICATION_SECRET_NAME' secret exist and contain the required keys?" >&2
+
+          if [[ "$FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED" == "false" ]]; then
+            echo "WARNING: FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED=false; exiting with success" >&2
+            exit 0
+          else
+            exit 1
+          fi
+        fi
+      }
+
+      bombastic_api_url="$(read_required_secret_key bombastic_api_url)"
+      oidc_issuer_url="$(read_required_secret_key oidc_issuer_url)"
+      oidc_client_id="$(read_required_secret_key oidc_client_id)"
+      oidc_client_secret="$(read_required_secret_key oidc_client_secret)"
+
+      # echo $bombastic_api_url
+      # echo $oidc_issuer_url
+      # echo $oidc_client_id
+      # echo $oidc_client_secret
+
+      curl_opts=(-k --show-error --fail-with-body --retry "$HTTP_RETRIES")
+
+      openid_configuration_url="${oidc_issuer_url%/}/.well-known/openid-configuration"
+
+      # echo $openid_configuration_url
+
+      # curl "${curl_opts[@]}" "$openid_configuration_url" | jq -r .
+
+      echo "Getting OIDC issuer configuration from $openid_configuration_url"
+      token_endpoint="$(curl "${curl_opts[@]}" "$openid_configuration_url" | jq -r .token_endpoint)"
+
+      # echo "Token endpoint : $token_endpoint"
+
+      for sbom_path in "${sboms_to_upload[@]}"; do
+        echo
+        echo "--- Uploading $(basename "$sbom_path") ---"
+
+        head -20 $sbom_path
+
+        token_response="$(
+          curl "${curl_opts[@]}" \
+            -u "${oidc_client_id}:${oidc_client_secret}" \
+            -d "grant_type=client_credentials" \
+            "$token_endpoint"
+        )"
+
+        # echo "Token response : $token_response"
+
+        access_token="$(jq -r .access_token <<< "$token_response")"
+        token_type="$(jq -r .token_type <<< "$token_response")"
+        expires_in="$(jq -r ".expires_in // empty" <<< "$token_response")"
+
+        # echo $access_token
+        # echo $token_type
+        # echo $expires_in
+
+        retry_max_time=0
+        if [[ -n "$expires_in" ]]; then
+          retry_max_time="$expires_in"
+        fi
+
+        sbom_id="$(basename -s .json "$sbom_path")"
+
+        echo $sbom_path
+
+        echo "Uploading SBOM to $bombastic_api_url (id=$sbom_id)"
+
+        curl "${curl_opts[@]}" -X 'POST' \
+          --retry-max-time "$retry_max_time" \
+          -H "authorization: $token_type $access_token" \
+          -H "content-type: application/json" "$bombastic_api_url/api/v3/sbom?id=$sbom_id" \
+          --data-binary "@$sbom_path"
+      done

@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- buildah-image.yaml
+- terminal-image.yaml
+- git-init-rhel9.yaml
+- argocd.yaml
+- python.yaml

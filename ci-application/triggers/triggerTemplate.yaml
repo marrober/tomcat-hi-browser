@@ -1,0 +1,135 @@
+apiVersion: triggers.tekton.dev/v1alpha1
+kind: TriggerTemplate
+metadata:
+  name: hi-browser-ci-template
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  params:
+  - name: gitrepository.url
+  - name: gitrevision
+  - name: branch
+  resourcetemplates:
+  - apiVersion: tekton.dev/v1
+    kind: PipelineRun
+    metadata:
+      annotations:
+        chains.tekton.dev/signed: "true"
+      generateName: hi-browser-ci-tr-
+      labels:
+        app.kubernetes.io/instance: hi-browser-git
+        app.kubernetes.io/name: hi-browser-git
+        pipeline.openshift.io/runtime: java
+        pipeline.openshift.io/runtime-version: 17-ubi9
+        pipeline.openshift.io/type: kubernetes
+        tekton.dev/pipeline: hi-browser
+    spec:
+      pipelineRef:
+        name: hi-browser-full
+      taskRunTemplate:
+        serviceAccountName: pipeline
+      timeouts:
+        pipeline: 1h0m0s
+      params:
+        - name: GIT_REPO
+          value: $(tt.params.gitrepository.url)
+        - name: GIT_REVISION
+          value: $(tt.params.gitrevision)
+        - name: GIT_REPO_NAME
+          value: hi-browser
+        - name: branch
+          value: $(tt.params.branch)
+          ## Verify git commit parameters
+        - name: certificate-identity
+          value: ".*"
+          # value: $(tt.params.git-committer)
+        - name: oidc-issuer
+          value:  https://keycloak-keycloak-system.apps.ocp4.mr-openshift.co.uk/auth/realms/openshift
+        - name: rekor-url
+          value: http://rekor-server.trusted-artifact-signer.svc
+        - name: tuf-mirror
+          value: http://tuf.trusted-artifact-signer.svc
+        - name: IMAGE_NAME
+          value: default-route-openshift-image-registry.apps.ocp4.mr-openshift.co.uk/$(context.taskRun.namespace)/hi-browser
+        - name: tuf-root-hash
+          value: "f9a974355acffb8c3036e52380becaf797f97edc13bf6041400904955625c24a"
+        - name: IMAGE_SHORT_NAME
+          value: hi-browser
+        - name: PATH_CONTEXT
+          value: $(params.GIT_REPO_NAME)
+        - name: STORAGE_DRIVER
+          value: vfs   
+        - name: TLSVERIFY
+          value: false
+        - name: tomcat_image_repo
+          value: registry.access.redhat.com/hi
+          # value: registry.access.redhat.com/hi
+        - name: tomcat_image_name
+          value: tomcat
+        - name: tomcat_image_tag
+          value: 11.0.27
+          # value: nodejs-22-9.8-178
+          # value: nodejs-h-24.18.0
+          # value: latest
+          ## Image validation parameters
+        - name: image-build-namespace
+          value: $(context.taskRun.namespace)
+        - name: acs_secret
+          value: acs-secret
+        - name: roxctl-output-format
+          value: "table"
+          ## Update Argocd application and commit to GitHub
+        - name: repo_type
+          value: github.com
+        - name: cd-git-url
+          value: marrober/hi-browser
+        - name: cd-git-repo-name
+          value: hi-browser
+        - name: cd-git-repo-path-to-content-development
+          value: cd/env/01-dev
+        - name: cd-git-commit-comment-dev
+          value: "Update from triggered ci process - dev"
+        - name: cd-git-user-name
+          value: "Mark Roberts"
+        - name: cd-git-user-email
+          value: "mroberts@redhat.com"
+        - name: argocd-project-name-development
+          value: "hi-browser-dev-01"
+        - name: argocd-revision
+          value: "main"
+        - name: argocd-version
+          value: "v3.5.3"
+        - name: quay-instance-url
+          value: "quay.io"
+        - name: quay-account
+          value: "marrober"
+        - name: quay-repository
+          value: "hi-browser"   
+      workspaces:
+      - name: files
+        volumeClaimTemplate:
+          spec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 20Gi
+            storageClassName: lvms-vg1
+      - name: violations
+        volumeClaimTemplate:
+          spec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 100Mi
+            storageClassName: lvms-vg1
+      - name: resources
+        volumeClaimTemplate:
+          spec:
+            accessModes:
+            - ReadWriteOnce
+            resources:
+              requests:
+                storage: 1Gi
+            storageClassName: lvms-vg1

@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ci-namespace.yaml
+- rbac/argo-cd-admin.yaml
+- rbac/image-push-for-pipeline-sa.yaml
+- pipeline-full.yaml
+- pipeline-sbom.yaml
+- pipeline-quick-to-quay.yaml
+- tasks/acs-image-build-check.yaml
+- tasks/compare-violations.yaml
+- tasks/build.yaml
+- tasks/git-clone.yaml
+- tasks/push-image-to-imagestream.yaml
+- tasks/update-and-commit-argocd-app-file.yaml
+- tasks/argocd-sync-and-wait.yaml
+- tasks/push-image-to-quay.yaml
+- tasks/task-verify-commit.yaml
+- tasks/upload-sbom-to-tpa.yaml
+- tasks/generate-sbom.yaml
+- triggers/eventListener.yaml
+- triggers/eventListenerRoute.yaml
+- triggers/triggerBinding.yaml
+- triggers/triggerTemplate.yaml
+- image-streams/

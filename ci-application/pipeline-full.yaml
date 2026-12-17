@@ -1,0 +1,435 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  labels:
+    app.kubernetes.io/instance: hi-browser-git
+    app.kubernetes.io/name: hi-browser-git
+    pipeline.openshift.io/runtime: java
+    pipeline.openshift.io/runtime-version: 17-ubi9
+    pipeline.openshift.io/type: kubernetes
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  name: hi-browser-full
+spec:
+  params:
+    ## Repository parameters
+  - name: GIT_REPO
+    type: string
+  - name: GIT_REVISION
+    default: ""
+    type: string
+  - name: GIT_REPO_NAME
+    type: string
+    ## Git signed verification parameters
+  - name: certificate-identity
+    type: string
+  - name: oidc-issuer
+    type: string
+  - name: rekor-url
+    type: string
+  - name: tuf-mirror
+    type: string
+  - name: tuf-root-hash
+    type: string
+    ## Image build parameters
+  - name: PATH_CONTEXT
+    default: .
+    type: string
+  - name: STORAGE_DRIVER
+    type: string
+  - name: TLSVERIFY
+    type: string
+  - name: tomcat_image_repo
+    type: string
+  - name: tomcat_image_name
+    type: string
+  - name: tomcat_image_tag
+    type: string
+ # - name: VERSION
+ #   default: 16-ubi8
+ #   type: string
+    # OpenShift imagestream URL parameters
+    #
+  - name: image-build-namespace
+    type: string
+  - name: IMAGE_NAME 
+    type: string
+  - name: IMAGE_SHORT_NAME
+    type: string
+    ## Image validation parameters
+  - name: acs_secret            
+    type: string
+  - name: roxctl-output-format             
+    type: string
+    ## Update Argocd application and commit to Github parameters
+  - name: repo_type
+    type: string
+  - name: cd-git-url
+    type: string
+  - name: cd-git-repo-name
+    type: string
+  - name: cd-git-repo-path-to-content-development
+    type: string
+  - name: cd-git-user-name
+    type: string
+  - name: cd-git-user-email
+    type: string
+  - name: cd-git-commit-comment-dev 
+    type: string
+    ## ArgoCD Sync
+  - name: argocd-project-name-development
+    type: string
+  - name: argocd-revision
+    type: string
+  - name: argocd-version
+    type: string
+    ## Push to quay
+  - name: quay-instance-url
+    type: string
+  - name: quay-account                   # Quay account name
+    type: string
+  - name: quay-repository                # Quay repository name
+    type: string
+  tasks:
+##------------------------------------------------------------------
+# Fetch source to build
+##------------------------------------------------------------------
+  - name: fetch-repository
+    params:
+    - name: url
+      value: $(params.GIT_REPO)
+    - name: revision
+      value: $(params.GIT_REVISION)
+    - name: repoName
+      value: $(params.GIT_REPO_NAME)
+    - name: subdirectory
+      value: "."
+    - name: deleteExisting
+      value: "false"
+    taskRef:
+      kind: Task
+      name: git-clone
+    workspaces:
+    - name: output
+      workspace: resources
+##------------------------------------------------------------------
+# Base image check
+##------------------------------------------------------------------
+  - name: base-image-check
+    params:
+    - name: acs_secret
+      value: $(params.acs_secret)
+    - name: public-url
+      value: $(params.tomcat_image_repo)/$(params.tomcat_image_name):$(params.tomcat_image_tag)
+    - name: image-short-name
+      value: $(params.tomcat_image_name)
+    - name: image-tag
+      value: $(params.tomcat_image_tag)
+    - name: image-build-namespace
+      value: $(params.image-build-namespace)
+    - name: roxctl-output-format
+      value: $(params.roxctl-output-format)
+    - name: base_check
+      value: "true"
+    taskRef:
+      kind: Task
+      name: acs-image-build-check
+    runAfter:
+    - fetch-repository
+    workspaces:
+    - name: violations
+      workspace: violations
+##------------------------------------------------------------------
+# Verify commit of code to the repository
+##------------------------------------------------------------------
+  - name: verify-commit
+    params:
+    - name: certificate-identity
+      value: $(params.certificate-identity)
+    - name: oidc-issuer
+      value: $(params.oidc-issuer)
+    - name: rekor-url
+      value: $(params.rekor-url)
+    - name: tuf-mirror
+      value: $(params.tuf-mirror)
+    - name: tuf-root-hash
+      value: $(params.tuf-root-hash)
+    - name: git-repo-name
+      value: $(params.GIT_REPO_NAME)
+    runAfter:
+      - fetch-repository
+    taskRef:
+      kind: Task
+      name: verify-commit
+    workspaces:
+      - name: repository
+        workspace: resources
+##------------------------------------------------------------------
+# Build Java application
+##------------------------------------------------------------------
+  - name: build
+    params:
+    - name: TLSVERIFY
+      value: "false"
+    - name: STORAGE_DRIVER
+      value: $(params.STORAGE_DRIVER)
+    - name: app-dir
+      value: $(params.PATH_CONTEXT)
+    runAfter:
+     - verify-commit
+#     - fetch-repository
+    taskRef:
+      kind: Task
+      name: build
+    workspaces:
+    - name: resources
+      workspace: resources
+    - name: files
+      workspace: files
+#------------------------------------------------------------------
+# Push the new runtime image to OpenShift imagestream
+#------------------------------------------------------------------
+  - name: push-image-to-imagestream
+    params:
+    - name: imagestream-url
+      value: $(params.IMAGE_NAME)
+    - name: STORAGE_DRIVER
+      value: $(params.STORAGE_DRIVER)
+    - name: TLSVERIFY
+      value: "$(params.TLSVERIFY)"
+    - name: pipelineRunName
+      value: $(context.pipelineRun.name)
+    - name: image-short-name
+      value: $(params.IMAGE_SHORT_NAME)
+    - name: git-commit
+      value: $(tasks.fetch-repository.results.commit)
+    taskRef:
+      kind: Task
+      name: push-image-to-ocp
+    runAfter:
+      - build
+    workspaces:
+    - name: files
+      workspace: files
+##------------------------------------------------------------------
+# Generate SBOM
+##------------------------------------------------------------------
+  - name: generate-sbom
+    params:
+    - name: SBOM_FILE
+      value: "sbom-image.json"
+    - name: public-url
+      value: $(params.IMAGE_NAME):$(tasks.push-image-to-imagestream.results.new-tag)
+    runAfter:
+     - push-image-to-imagestream
+    taskRef:
+      kind: Task
+      name: generate-sbom
+    workspaces:
+    - name: resources
+      workspace: resources   
+##------------------------------------------------------------------
+# Upload SBOM to TPA
+##------------------------------------------------------------------
+  - name: upload-sbom-to-tpa
+    params:
+    - name: COMPONENT_ID
+      value: $(params.IMAGE_SHORT_NAME):$(tasks.push-image-to-imagestream.results.new-tag)
+    - name: SBOM_FILE
+      value: $(tasks.generate-sbom.results.sbom_path)
+    - name: HTTP_RETRIES
+      value: "3"
+    - name: TRUSTIFICATION_SECRET_NAME
+      value: trustification-secret
+    - name: FAIL_IF_TRUSTIFICATION_NOT_CONFIGURED
+      value: "true"
+    runAfter:
+     - generate-sbom
+    taskRef:
+      kind: Task
+      name: upload-sbom-to-tpa
+    workspaces:
+    - name: sboms
+      workspace: resources   
+##------------------------------------------------------------------
+# Perform image build check
+##------------------------------------------------------------------
+  - name: image-build-check
+    params:
+    - name: acs_secret
+      value: $(params.acs_secret)
+    - name: public-url
+      value: $(params.IMAGE_NAME):$(tasks.push-image-to-imagestream.results.new-tag)
+    - name: image-short-name
+      value: $(params.IMAGE_SHORT_NAME)
+    - name: image-tag
+      value: $(tasks.push-image-to-imagestream.results.new-tag)
+    - name: image-build-namespace
+      value: $(params.image-build-namespace)
+    - name: roxctl-output-format
+      value: $(params.roxctl-output-format)
+    taskRef:
+      kind: Task
+      name: acs-image-build-check
+    runAfter:
+    - push-image-to-imagestream
+    workspaces:
+    - name: violations
+      workspace: violations
+##------------------------------------------------------------------
+# Compare base and built image CVE violations
+##------------------------------------------------------------------
+  - name: compare-violations
+    taskRef:
+      kind: Task
+      name: compare-violations
+    runAfter:
+    - base-image-check
+    - image-build-check
+    workspaces:
+    - name: violations
+      workspace: violations
+    - name: resources
+      workspace: resources
+##------------------------------------------------------------------
+# Push the new runtime image to quay.io
+##------------------------------------------------------------------
+  - name: push-image-to-quay
+    params:
+    - name: quay-instance-url
+      value: $(params.quay-instance-url)
+    - name: quay-account
+      value: $(params.quay-account)
+    - name: quay-repository
+      value: $(params.quay-repository)
+    - name: image-stream-location
+      value: $(params.IMAGE_NAME)
+    - name: STORAGE_DRIVER
+      value: $(params.STORAGE_DRIVER)
+    - name: imageTag
+      value: $(tasks.push-image-to-imagestream.results.new-tag)
+    - name: tomcat_image_name
+      value: tomcat
+    - name: rekor-url
+      value: $(params.rekor-url)
+    taskRef:
+      kind: Task
+      name: push-image-to-quay
+    runAfter:
+      - image-build-check
+    when:
+    - input: "$(tasks.image-build-check.results.scan-result)"
+      operator: in
+      values:
+      - "pass"
+    workspaces:
+    - name: resources
+      workspace: resources
+    - name: files
+      workspace: files
+##------------------------------------------------------------------
+# Perform image build check after push to quay.io
+##------------------------------------------------------------------
+#  - name: image-build-check-in-quay-io
+#    params:
+#    - name: acs_central_endpoint
+#      value: $(params.acs_central_endpoint)
+#    - name: acs_api_token
+#      value: $(params.acs_api_token)
+#    - name: public-url
+#      value: $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(tasks.push-image-to-imagestream.results.new-tag)
+#    - name: image-short-name
+#      value: $(params.IMAGE_SHORT_NAME)
+#    - name: image-tag
+#      value: $(tasks.push-image-to-imagestream.results.new-tag)
+#    - name: image-build-namespace
+#      value: $(params.image-build-namespace)
+#    - name: roxctl-output-format
+#      value: $(params.roxctl-output-format)
+#    taskRef:
+#      kind: Task
+#      name: acs-image-build-check
+#    when:
+#    - input: "$(tasks.image-build-check.results.scan-result)"
+#      operator: in
+#      values:
+#      - "pass"
+#    runAfter:
+#    - push-image-to-quay
+#    workspaces:
+#    - name: violations
+#      workspace: violations
+##------------------------------------------------------------------
+# Clone the cd repository and update the argocd application file 
+# to refer to the new tagged image.
+##------------------------------------------------------------------
+  - name: update-dev-deployment
+    params:
+    - name: GIT_URL
+      value: $(params.repo_type)/$(params.cd-git-url)
+    - name: GIT_REPO_NAME
+      value: $(params.cd-git-repo-name)
+    - name: GIT_BRANCH
+      value: "main"
+    - name: GIT_PATH_TO_CONTENT
+      value: $(params.cd-git-repo-path-to-content-development)
+    - name: GIT_USER_NAME
+      value: $(params.cd-git-user-name)
+    - name: GIT_USER_EMAIL
+      value: $(params.cd-git-user-email)
+    - name: GIT_COMMIT_COMMENT
+      value: $(params.cd-git-commit-comment-dev)
+    - name: IMAGE
+      value: $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(tasks.push-image-to-imagestream.results.new-tag)
+    - name: LOCATION
+      value: "dev"
+    taskRef:
+      kind: Task
+      name: update-and-commit-argocd-app-file
+    runAfter:
+    - push-image-to-quay
+    when:
+    - input: "$(tasks.image-build-check.results.scan-result)"
+      operator: in
+      values:
+      - "pass"
+    workspaces:
+    - name: files
+      workspace: files
+##------------------------------------------------------------------
+# Force ArgoCD sync
+##------------------------------------------------------------------
+  - name: sync-argocd
+    params:
+    - name: application-name
+      value: $(params.argocd-project-name-development)
+    - name: revision
+      value: $(params.argocd-revision)
+    - name: argocd-version
+      value: $(params.argocd-version)
+    taskRef:
+      kind: Task
+      name: argocd-sync-and-wait
+    when:
+    - input: "$(tasks.image-build-check.results.scan-result)"
+      operator: in
+      values:
+      - "pass"
+    runAfter:
+    - update-dev-deployment
+##------------------------------------------------------------------
+# Workspaces and results
+##------------------------------------------------------------------
+  results:
+    - name: IMAGE_URL
+      value: "$(tasks.push-image-to-quay.results.IMAGE_URL)"
+    - name: IMAGE_DIGEST
+      value: "$(tasks.push-image-to-quay.results.IMAGE_DIGEST)"
+    - name: CHAINS-GIT_URL
+      value: "$(tasks.fetch-repository.results.url)"
+    - name: CHAINS-GIT_COMMIT
+      value: "$(tasks.fetch-repository.results.commit)"
+  workspaces:
+  - name: resources
+  - name: files
+  - name: violations

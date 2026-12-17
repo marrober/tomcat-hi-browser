@@ -1,0 +1,101 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: push-image-to-ocp
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+    - name: imagestream-url
+      type: string
+    - name: STORAGE_DRIVER
+      type: string
+    - name: TLSVERIFY
+      type: string
+    - name: pipelineRunName
+      type: string
+    - name: image-short-name
+      type: string
+    - name: git-commit
+      type: string
+  results:
+    - name: new-tag
+  stepTemplate:
+    env:
+      - name: "HOME"
+        value: "/tekton/home"
+  steps:
+    - name: push-to-imagestream
+      script: >-
+        #!/usr/bin/env bash
+
+        set +x
+
+        var1=$(params.pipelineRunName)
+
+        echo $var1
+
+        var2=${var1:(${#var1} - 5):${#var1}}
+
+        var3=$(params.git-commit)
+
+        echo $var3
+
+        var3=${var3:0:7}
+
+        tag=$var2-$var3
+
+        echo $(params.imagestream-url):$tag
+
+        echo -n $tag > $(results.new-tag.path)
+
+        buildah push --storage-driver=$(params.STORAGE_DRIVER) \
+
+        --tls-verify=$(params.TLSVERIFY) --root /files/buildah-containers --remove-signatures \
+
+        --blob-cache /files/buildah-blob-cache --force-compression=false \
+
+        localhost/my-container-image:latest \
+
+        docker://$(params.imagestream-url):$tag
+
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest  
+      securityContext:
+        runAsUser: 0
+        capabilities:
+          add: ["SETFCAP"]
+      resources: {}
+    - name: register-global-tag
+      script: >-
+        #!/usr/bin/env bash
+
+        set +x
+
+        var1=$(params.pipelineRunName)
+
+        echo $var1
+
+        var2=${var1:(${#var1} - 5):${#var1}}
+
+        var3=$(params.git-commit)
+
+        echo $var3
+
+        var3=${var3:0:7}
+
+        tag=$var2-$var3
+
+        echo $(params.imagestream-url):$tag
+        
+        sleep 10
+
+        oc import-image $(params.image-short-name):$tag --from=$(params.imagestream-url):$tag -n $(context.taskRun.namespace) --confirm -o name
+
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+      securityContext:
+        capabilities:
+          add: ["SETFCAP"]
+      resources: {}
+  workspaces:
+  - mountPath: /files
+    name: files

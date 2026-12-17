@@ -1,0 +1,80 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: build
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+    - name: TLSVERIFY
+      default: "false"
+      description: Verify TLS when Buildah pulls the container base image.
+      type: string
+    - name: STORAGE_DRIVER
+      description: The Buildah storage driver.
+      type: string
+    - name: app-dir
+      description: Directory containing pom.xml and Dockerfile.
+      type: string
+    - name: maven-image
+      default: registry.access.redhat.com/ubi9/openjdk-17:latest
+      description: Java image that supplies Maven for the application package step.
+      type: string
+  stepTemplate:
+    env:
+      - name: HOME
+        value: /tekton/home
+  steps:
+    - name: package-java-app
+      script: |
+        #!/usr/bin/env sh
+        set -eu
+        mvn -B package
+      image: $(params.maven-image)
+      resources:
+        limits:
+          memory: 1Gi
+          cpu: "1"
+        requests:
+          memory: 512Mi
+          cpu: 250m
+      workingDir: /resources/$(params.app-dir)
+    - name: build-container-image
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        mkdir -p /files/buildah-blob-cache
+        buildah bud --tls-verify=$(params.TLSVERIFY) --storage-driver=$(params.STORAGE_DRIVER) \
+          --root /files/buildah-containers --layers --blob-cache /files/buildah-blob-cache \
+          -f Dockerfile -t my-container-image .
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      securityContext:
+        capabilities:
+          add:
+            - SETFCAP
+      workingDir: /resources/$(params.app-dir)
+    - name: list-images
+      command:
+        - buildah
+        - images
+        - --storage-driver=$(params.STORAGE_DRIVER)
+        - --root
+        - /files/buildah-containers
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      resources:
+        limits:
+          memory: 500Mi
+          cpu: 500m
+        requests:
+          memory: 250Mi
+          cpu: 150m
+      securityContext:
+        capabilities:
+          add:
+            - SETFCAP
+      workingDir: /
+  workspaces:
+    - mountPath: /files
+      name: files
+    - mountPath: /resources
+      name: resources

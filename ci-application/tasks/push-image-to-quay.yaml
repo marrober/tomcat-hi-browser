@@ -1,0 +1,156 @@
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: push-image-to-quay
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  params:
+    - name: quay-instance-url
+      description: The URL of the quay instance
+      type: string
+      default: ""
+    - name: quay-account
+      description: The quay account that matches the credentials stored in the mounted secret.
+      type: string
+      default: ""
+    - name: quay-repository
+      description: The quay repository in which to store the image.
+      type: string
+      default: ""
+    - name: image-stream-location
+      type: string
+      default: ""
+      description: The full image url in the OpenShift image stream
+    - name: STORAGE_DRIVER
+      description: The Buildah storage STORAGE_DRIVER
+      type: string
+    - name: imageTag
+      type: string
+    - name: tomcat_image_name
+      type: string
+    - name: rekor-url
+      type: string
+  results:
+    - name: quay-image-repo-location
+    - name: BASE_IMAGES_DIGESTS
+    - name: IMAGE_DIGEST
+    - name: IMAGE_URL
+  steps:
+    - name: buildah-pull-image
+      script: |
+        echo "Pulling image : $(params.image-stream-location):$(params.imageTag)"
+
+        buildah pull --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers --blob-cache /files/buildah-blob-cache $(params.image-stream-location):$(params.imageTag)
+
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      securityContext:
+        capabilities:
+          add: ["SETFCAP"]
+      resources:
+        limits:
+          memory: 300Mi
+          cpu: 300m
+        requests:
+          memory: 250Mi
+          cpu: 150m
+          
+    - name: buildah-tag-image
+      script: |
+        echo "Tagging image : $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)"
+
+        buildah tag --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers $(params.image-stream-location):$(params.imageTag) $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)
+
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      securityContext:
+        capabilities:
+          add: ["SETFCAP"]
+      resources:
+        limits:
+          memory: 300Mi
+          cpu: 300m
+        requests:
+          memory: 250Mi
+          cpu: 150m
+    - name: push-image-to-quay
+      script: |
+        echo $(workspaces.resources.path)/sbom-image.json
+
+        buildah images --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers --format '{{ .Name }}:{{ .Tag }}@{{ .Digest }}' | grep $(params.tomcat_image_name) > $(results.BASE_IMAGES_DIGESTS.path)
+
+        base_image_name=$(buildah inspect --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers --format '{{ index .ImageAnnotations "org.opencontainers.image.base.name"}}' $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag) | cut -f1 -d'@')
+   
+        base_image_digest=$(buildah inspect --storage-driver=$(params.STORAGE_DRIVER) --root /files/buildah-containers --format '{{ index .ImageAnnotations "org.opencontainers.image.base.digest"}}' $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag))
+
+        echo "Base image name   : $base_image_name"
+
+        echo "Base image digest : $base_image_digest"
+
+        echo -n "$(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)" | tee $(results.IMAGE_URL.path); echo
+
+        echo "push container image"
+        buildah push --storage-driver=$(params.STORAGE_DRIVER) --authfile /etc/secret-volume/.dockerconfigjson --root /files/buildah-containers --remove-signatures --blob-cache /files/buildah-blob-cache --force-compression=false --digestfile $(workspaces.files.path)/image-digest $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)
+
+        echo " --- image pushed ---"
+        cat "$(workspaces.files.path)"/image-digest | tee $(results.IMAGE_DIGEST.path); echo
+
+        echo -n "$(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository)" > $(results.IMAGE_URL.path)
+
+        cat $(results.IMAGE_URL.path)
+        cat $(results.IMAGE_DIGEST.path)
+
+        echo -n "$(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository):$(params.imageTag)" > $(results.quay-image-repo-location.path)
+
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/buildah:latest
+      securityContext:
+        capabilities:
+          add: ["SETFCAP"]
+      resources:
+        limits:
+          memory: 300Mi
+          cpu: 300m
+        requests:
+          memory: 250Mi
+          cpu: 150m
+      volumeMounts:
+        - name: quay-auth-secret
+          mountPath: /etc/secret-volume
+          readOnly: true
+    - name: sign-and-attest-sbom
+      image: image-registry.openshift-image-registry.svc:5000/hi-browser-ci/terminal:2.5
+      env: 
+        - name: DOCKER_CONFIG
+          value: "/etc/secret-volume"
+        - name: IMAGE
+          value: $(results.IMAGE_DIGEST.value)
+        - name: QUAY_ROBOT_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: quay-robot
+              key: username
+        - name: QUAY_ROBOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: quay-robot
+              key: password
+      script: |
+        
+        cat /tekton/results/IMAGE_DIGEST; echo 
+
+        export IMAGE=$(cat /tekton/results/IMAGE_DIGEST)
+
+        cosign-2 attest --registry-username=$QUAY_ROBOT_USERNAME --registry-password=$QUAY_ROBOT_PASSWORD --key k8s://openshift-pipelines/signing-secrets --type cyclonedx --predicate sbom-image.json --insecure-skip-verify=true --attachment-tag-prefix=sbom- --tlog-upload=false $(params.quay-instance-url)/$(params.quay-account)/$(params.quay-repository)@$IMAGE
+      workingDir: $(workspaces.resources.path)
+      volumeMounts:
+        - name: quay-auth-secret
+          mountPath: /etc/secret-volume
+          readOnly: true
+  volumes:
+    - name: quay-auth-secret
+      secret:
+        secretName: quay-api-access-secret
+  workspaces:
+  - name: files
+    mountPath: /files
+  - name: resources
+    mountPath: /resources
