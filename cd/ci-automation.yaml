@@ -38,7 +38,7 @@ spec:
     kind: Route
   source:
     path: ci-application
-    targetRevision: main
+    targetRevision: hi-browser
     repoURL: https://github.com/marrober/tomcat-hi-browser.git
   syncPolicy:
     automated: 
